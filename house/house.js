@@ -11,7 +11,13 @@
 // Against the bot (step 7) the person's page runs a second copy of this house for seat 2, set up with
 // `bot: true`: it then plays its own seat (bot.js), at a human pace, and the page passes the two houses'
 // messages to each other instead of through the relay.
-import { createTable, step, viewOf, resumeFrom } from './referee.js';
+//
+// Saving an unfinished match (Dec 2026, DS12): the house also speaks the small save-state protocol other tiles use
+// (tiles-protocol-up/down-state-payload: hello, start, save, state; the State Counter tile's README has it). Asked to
+// save, it answers with the match so far (referee.js savedMatch: no secret seed), or null when it isn't the start of
+// your turn against the bot. Handed a saved match with "start", it replays it and tells the page how that went
+// ("opened"); a setup with `resume: true` then deals fresh dice from there.
+import { createTable, step, viewOf, resumeFrom, savedMatch, checkSaved, resumeSaved } from './referee.js';
 import { botMove, bankPoint, BOT_PAUSE_MS, BOT_TURN_START_MS, SHOW_ROLL_MS, SHOW_COIN_MS } from './bot.js';
 import { coinPlan } from './coin.js';
 import { defaultRandomBytes } from './dice.js';
@@ -40,6 +46,32 @@ function showCard() {
 const talk = await connect(onMessage);
 if (talk.via === 'none') showCard(); else setTimeout(showCard, ALONE_MS);
 talk.send('hello', { to: 'page', role: 'house' });
+
+// ---------- the save-state protocol ----------
+// Listening first, then hello. Only the frame's parent speaks for the host.
+const STATE_UP = 'tiles-protocol-up-state-payload', STATE_DOWN = 'tiles-protocol-down-state-payload';
+let started = false;         // only the first start counts
+let opened = null;           // a saved match handed in, kept until the setup that picks it up
+const sendState = (payload) => { try { parent.postMessage({ action: STATE_UP, payload }, '*'); } catch { /* no host */ } };
+if (parent !== window) {
+  addEventListener('message', (e) => {
+    const d = e.data;
+    if (e.source !== parent || !d || d.action !== STATE_DOWN || !d.payload || typeof d.payload !== 'object') return;
+    const p = d.payload;
+    if (p.type === 'save' && ((typeof p.id === 'string' && p.id.length > 0 && p.id.length <= 200) || Number.isInteger(p.id))) {
+      sendState({ type: 'state', id: p.id, data: state ? savedMatch(state) : null });
+    } else if (p.type === 'start' && !started) {
+      started = true;
+      if (p.data === null || p.data === undefined) return;
+      const r = checkSaved(p.data);
+      opened = r.ok ? p.data : null;
+      talk.send('opened', { to: 'page', ok: r.ok, ...(r.ok
+        ? { seat: r.seat, turn: r.game.turn, target: r.match.target, scores: [...r.game.scores], turns: r.match.turns.length, resumed: r.match.resumed || 0 }
+        : { problem: r.problem }) });
+    }
+  });
+  sendState({ type: 'hello', version: 1 });
+}
 
 function onMessage(p) {
   if (p.from === 'house') return;                       // only the page's stamp counts
@@ -110,6 +142,15 @@ function setup(p) {
     talk.send('ignored', { to: 'page', why: `kept state refused: ${r.problem || 'another seat'}`, about: 'setup', by: 'page' });
   }
   if (p.seat !== 1 && p.seat !== 2) return;
+  if (p.resume === true) {
+    const r = opened ? resumeSaved(opened, { me: p.seat }) : { problem: 'no saved match was handed in' };
+    if (!r.state) { talk.send('ignored', { to: 'page', why: `saved match refused: ${r.problem}`, about: 'setup', by: 'page' }); return; }
+    opened = null;
+    state = r.state;
+    talk.send('resumed', { to: 'page' });
+    run({ from: 'page', kind: 'reconnected' });           // commits to a fresh chain, and asks the other house for its own
+    return;
+  }
   state = createTable({ me: p.seat, timerSet: ['short', 'bot'].includes(p.timers) ? p.timers : 'real' });
   afterChange();
 }

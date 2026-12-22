@@ -3,12 +3,18 @@
 // reveal back up to their commitment, recomputes the coin and every die, and replays the rules.
 // So a record shows the dice weren't chosen, even after a forfeit, and no seed is ever handed over.
 import { revealsFrom, dieFrom, coinFrom, isLink } from './dice.js';
-import { replay, forfeit, FORFEIT_REASONS, otherSeat } from './rules.js';
+import { replay, forfeit, isOver, FORFEIT_REASONS, otherSeat } from './rules.js';
 import { isTid } from './tid.js';
 
-// Returns { ok: true, rolls } (rolls: every die value in order) or { ok: false, problem }.
-export function verifyMatch(m) {
-  const bad = (problem) => ({ ok: false, problem });
+//
+// Since Dec 2026 (Daisy's saved state, DS1 to DS14) it also re-checks an unfinished match, saved between turns to be
+// picked up later: the same dice and rules, with no winner yet (verifyUnfinished).
+
+const bad = (problem) => ({ ok: false, problem });
+
+// The part both share: the chains, the coin, every die, and the rules replayed with them.
+// Returns { ok: true, rolls, reveals, game } or { ok: false, problem }. reveals: by seat, by roll number (0 = the coin).
+function recheck(m) {
   if (!m || typeof m !== 'object') return bad('not a match');
   if (!isTid(m.matchId)) return bad('matchId');
   if (!Number.isInteger(m.target) || m.target < 1) return bad('target');
@@ -49,7 +55,15 @@ export function verifyMatch(m) {
   }
   const r = replay({ target: m.target, first: m.firstPlayer }, actions);
   if (r.error) return bad(`the rules refuse action ${r.at + 1}: ${r.error}`);
-  let game = r.game;
+  return { ok: true, rolls, reveals, game: r.game };
+}
+const sameTurns = (game, m) => JSON.stringify(game.turns) === JSON.stringify(m.turns.map((t) => ({ player: t.player, rolls: t.rolls, end: t.end })));
+
+// Returns { ok: true, rolls } (rolls: every die value in order) or { ok: false, problem }.
+export function verifyMatch(m) {
+  const c = recheck(m);
+  if (!c.ok) return c;
+  let game = c.game;
   if (m.ending === 'forfeit') {
     if (!FORFEIT_REASONS.includes(m.forfeitReason)) return bad('forfeitReason');
     if (m.winner !== 1 && m.winner !== 2) return bad('winner');
@@ -58,6 +72,19 @@ export function verifyMatch(m) {
     game = f.game;
   } else if (m.ending !== 'won') return bad('ending');
   if (game.winner !== m.winner) return bad('winner');
-  if (JSON.stringify(game.turns) !== JSON.stringify(m.turns.map((t) => ({ player: t.player, rolls: t.rolls, end: t.end })))) return bad('the turns don\'t follow the rules');
-  return { ok: true, rolls };
+  if (!sameTurns(game, m)) return bad('the turns don\'t follow the rules');
+  return { ok: true, rolls: c.rolls };
+}
+
+// An unfinished match, saved between turns: every turn in it ended, and nobody has won. The dice and the scores are
+// checked exactly as a finished match's. What it can't show by itself is that the end wasn't cut off (whoever keeps
+// the file's checkpoint closes that). Returns { ok: true, rolls, reveals, game } or { ok: false, problem }.
+export function verifyUnfinished(m) {
+  const c = recheck(m);
+  if (!c.ok) return c;
+  for (const k of ['winner', 'ending', 'forfeitReason']) if (m[k] !== undefined && m[k] !== null) return bad('the match is already over');
+  if (isOver(c.game)) return bad('the match is already over');
+  if (c.game.turnRolls.length) return bad('a turn is still under way');
+  if (!sameTurns(c.game, m)) return bad('the turns don\'t follow the rules');
+  return c;
 }

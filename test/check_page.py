@@ -725,7 +725,7 @@ def main():
             b.wait_for_timeout(300)
             boxes = b.evaluate("['.dz-mine','.dz-theirs'].map(s => document.querySelector(s).getBoundingClientRect().top)")
             overflow = b.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
-            check('on a phone the tiles stack, yours at the bottom, with no sideways scroll', boxes[0] > boxes[1] and not overflow, f'{boxes} {overflow}')
+            check('on a phone the tiles stack, yours on top, with no sideways scroll', boxes[0] < boxes[1] and not overflow, f'{boxes} {overflow}')
             b.wait_for_timeout(1000)
             check('…and both tiles still draw there', tile(b, 'mine').locator('#handle').is_visible() and tile(b, 'theirs').locator('#handle').is_visible())
             if SHOTS:

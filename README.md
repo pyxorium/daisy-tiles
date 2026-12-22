@@ -189,3 +189,20 @@ seat's player: `pick`, `roll`, `bank`, `rematch`. To the player: `picking`, `tak
 (`first`, `matchId`, and since step 5c `seed`, `at`, `timings`),
 `turn`, `rolling`, `rolled`, `bust`, `banked` (`big` for the 🌼 burst), `win`, `nudge`, `forfeit`,
 `match-over`, `rematch-asked`, `rematch`, `abandoned`. To the page: `result`.
+
+## Saving an unfinished match (Dec 21 2026)
+
+Against the bot, at the start of your turn, the house can hand over the match so far and pick it up again later. It speaks the
+small save-state protocol (`tiles-protocol-up/down-state-payload`: hello, start, save, state; see `pyxorium/state-counter-tile`).
+
+- `savedMatch` (`house/referee.js`): the commitments, the last links revealed and the turns. No winner yet, no secret seed.
+- `checkSaved` / `verifyUnfinished` (`shared/verify.js`): every roll against the commitments, every score replayed from the start.
+- `resumeSaved`: both houses commit to fresh chains from the next roll. The finished record lists them in `rechains` and says
+  `resumed` (how many times), and still checks from end to end.
+- A page hands the match in with `start`, hears `opened` (whether it checks out, the scores), and sets the house up with
+  `resume: true`. Raku does this; the Daisy page doesn't yet.
+- Whole turns cut off the end of a file can't be seen from the file alone. The page that saves keeps a
+  `cafe.thunderbird.daisy.checkpoint` record naming the newest file, and marks it when it's picked up.
+
+`node scripts/publish.mjs --house` publishes only the house again (the player tile stays); the one before is kept in
+`published.json` under `earlier`, and its record must stay published: saved matches name it.

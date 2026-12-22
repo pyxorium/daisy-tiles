@@ -28,7 +28,7 @@ export const FRAMES = ['house', 'mine', 'theirs', 'bot'];
 export const PLAYER_TO_HOUSE = ['pick', 'roll', 'bank', 'rematch'];
 export const TILE_TO_PAGE = ['hello', 'pong'];
 export const PLAYER_TO_PAGE = ['save-request'];         // only from your own tile, never the watching copy
-export const HOUSE_TO_PAGE = ['hello', 'pong', 'state', 'result', 'ignored', 'resumed'];
+export const HOUSE_TO_PAGE = ['hello', 'pong', 'state', 'result', 'ignored', 'resumed', 'opened'];   // opened: how a saved match checked out (Dec 2026)
 export const HOUSE_TO_PEER = ['commit', 'pick', 'reveal', 'roll', 'bank', 'rematch', 'forfeit', 'abandon', 'resend'];
 export const HOUSE_TO_PLAYERS = ['view', 'picking', 'taken', 'flipping', 'flip', 'turn', 'rolling', 'rolled', 'bust', 'banked',
   'win', 'nudge', 'forfeit', 'match-over', 'rematch-asked', 'rematch', 'abandoned'];

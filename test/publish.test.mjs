@@ -6,6 +6,7 @@ import { pinnedFrom } from '../scripts/copy-to-site.mjs';
 import { createFakePds } from './fake-pds.mjs';
 import { dagCborCid } from '../scripts/lib/dagcbor.js';
 import { rawCid } from '../scripts/lib/cid.js';
+const CHECKPOINT = 'cafe.thunderbird.daisy.checkpoint';
 
 const quiet = () => {};
 function run(pds, opts = {}) {
@@ -106,16 +107,32 @@ test('step 6: from the real published.json as step 4 left it (tiles and the matc
   const now = JSON.parse(readFileSync(new URL('../published.json', import.meta.url), 'utf8'));
   // Once step 6's lexicons are published, published.json lists them too: this test starts from before that.
   const { lexicons: _done, ...real } = now;
-  if (_done) assert.deepEqual(Object.keys(publishedLexicons(now)).sort(), [...LEXICON_IDS].sort(), 'published.json lists all four lexicons');
+  if (_done) for (const id of LEXICON_IDS.filter((x) => x !== CHECKPOINT)) assert.ok(publishedLexicons(now)[id], `published.json lists ${id}`);
+  // As step 4 had it: today's match lexicon counts as published (it gained a field in Dec 2026).
+  const text = JSON.stringify(JSON.parse(readFileSync(new URL('../lexicons/cafe.thunderbird.daisy.match.json', import.meta.url), 'utf8')));
+  real.lexicon = { ...real.lexicon, text };
+  delete real.earlier;
   const pds = createFakePds({ did: ACCOUNT, handle: 'thunderbird.cafe' });
   const r = await run(pds, { published: real, dryRun: true });
   assert.equal(r.plan.length, 0, 'the tiles are not published again');
-  assert.deepEqual(r.lexiconsDue, ['cafe.thunderbird.daisy.lounge', 'cafe.thunderbird.daisy.authPlay', 'cafe.thunderbird.daisy.authLounge']);
+  assert.deepEqual(r.lexiconsDue, [CHECKPOINT, 'cafe.thunderbird.daisy.lounge', 'cafe.thunderbird.daisy.authPlay', 'cafe.thunderbird.daisy.authLounge']);
   const done = await run(pds, { published: real });
   assert.equal(done.published.house.uri, real.house.uri);
   assert.equal(done.published.lexicon.uri, real.lexicon.uri, 'the match lexicon untouched');
   assert.deepEqual(Object.keys(publishedLexicons(done.published)).sort(), [...LEXICON_IDS].sort());
   assert.equal((await run(pds, { published: done.published })).changed, false, 'nothing left to publish');
+});
+
+test('Dec 2026: --house publishes the house alone, as a new record; the player stays and the old house is kept in the list', async () => {
+  const pds = createFakePds({ did: ACCOUNT, handle: 'thunderbird.cafe' });
+  const first = (await run(pds)).published;
+  const plan = await run(pds, { published: first, house: true, dryRun: true });
+  assert.deepEqual(plan.plan.map((t) => t.id), ['house']);
+  assert.ok(plan.plan[0].files.some((f) => f.path === '/verify.js'), 'the house checks saved matches itself');
+  const next = (await run(pds, { published: first, house: true })).published;
+  assert.notEqual(next.house.uri, first.house.uri);
+  assert.deepEqual(next.player, first.player);
+  assert.deepEqual(next.earlier.map((e) => [e.tile, e.uri, e.cid]), [['house', first.house.uri, first.house.cid]]);
 });
 
 test('step 6: the permission sets: wording, and permissions only inside cafe.thunderbird.daisy', () => {

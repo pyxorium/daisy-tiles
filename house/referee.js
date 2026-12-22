@@ -28,6 +28,7 @@ import {
 } from './dice.js';
 import { isTid } from './tid.js';
 import { COIN_TIMINGS, tossSeed } from './coin.js';
+import { verifyUnfinished } from './verify.js';
 
 export const GAME = 'daisy';
 export const VERSION = 1;
@@ -85,8 +86,14 @@ function freshMatch({ matchNo, seats, glazes, chainLength }) {
 // ---- small helpers on the shared state ----
 const rollsDone = (sh) => sh.history.filter((h) => h.type === 'roll').length;
 const nextRoll = (sh) => rollsDone(sh) + 1;
+// The newest chain that has started by roll n (a match picked up from a file starts fresh chains before the
+// old ones ran out), or -1 when it doesn't reach that far.
 function chainIndexFor(sh, n) {
-  return sh.chains.findIndex((c) => n >= c.fromRoll && n < c.fromRoll + sh.chainLength);
+  for (let e = sh.chains.length - 1; e >= 0; e--) {
+    const c = sh.chains[e];
+    if (n >= c.fromRoll) return n < c.fromRoll + sh.chainLength ? e : -1;
+  }
+  return -1;
 }
 // The link a reveal for roll n by seat must hash to.
 function revealBefore(sh, seat, n) {
@@ -217,7 +224,7 @@ function handle(s, m, ctx, out) {
         if (!TARGETS.includes(m.target)) return 'target';
         if (m.timers !== s.local.timerSet) return 'different timers';
       }
-      const fromRoll = e === 0 ? 0 : sh.chains[e - 1].fromRoll + sh.chainLength;
+      const fromRoll = e < sh.chains.length ? sh.chains[e].fromRoll : e === 0 ? 0 : sh.chains[e - 1].fromRoll + sh.chainLength;
       if (m.fromRoll !== fromRoll) return 'chain start';
       if (e === sh.chains.length) sh.chains.push({ fromRoll, commitments: [null, null] });
       if (sh.chains[e].commitments[other - 1]) {
@@ -412,6 +419,7 @@ function follow(s, out, ctx) {
       s.shared.timerSet = sh.timerSet;
       s.shared.phase = 'picking';
       s.local.seeds = [];
+      s.local.oldChains = 0;
       s.local.pendingSince = null;
       s.local.coinAt = null;
       toPlayer(out, { kind: 'rematch', matchNo: s.shared.matchNo });
@@ -479,11 +487,19 @@ function tick(s, ctx, out) {
 export function resultOf(state) {
   const sh = state.shared;
   if (sh.phase !== 'over') return null;
+  const result = { ...soFar(sh), winner: sh.play.winner, ending: sh.play.ending };
+  if (sh.play.ending === 'forfeit') result.forfeitReason = sh.play.forfeitReason;
+  return result;
+}
+
+// The match up to now, finished or not: what a record needs apart from its ending. No seed is ever in it.
+function soFar(sh) {
   const revealOf = (n) => (n === 0 ? sh.coin.reveals : sh.history.find((h) => h.type === 'roll' && h.n === n).reveals);
   const lastN = rollsDone(sh);
   const chains = [];
-  for (const c of sh.chains) {
-    const top = Math.min(lastN, c.fromRoll + sh.chainLength - 1);
+  for (const [e, c] of sh.chains.entries()) {
+    const next = sh.chains[e + 1];
+    const top = Math.min(lastN, (next ? next.fromRoll : c.fromRoll + sh.chainLength) - 1);
     if (top < c.fromRoll) continue;                        // a chain no resolved roll used
     chains.push({ fromRoll: c.fromRoll, commitments: [...c.commitments], lastReveals: [...revealOf(top)] });
   }
@@ -495,12 +511,78 @@ export function resultOf(state) {
     commitments: chains[0].commitments,
     lastReveals: chains[0].lastReveals,
     turns: sh.play.turns.map((t) => ({ player: t.player, rolls: [...t.rolls], end: t.end })),
-    winner: sh.play.winner,
-    ending: sh.play.ending,
   };
   if (chains.length > 1) result.rechains = chains.slice(1);
-  if (sh.play.ending === 'forfeit') result.forfeitReason = sh.play.forfeitReason;
+  if (sh.resumed) result.resumed = sh.resumed;
   return result;
+}
+
+// ---- saving an unfinished match, and picking it up (Daisy's saved state, Dec 2026: DS1 to DS14) ----
+// Only against the bot, and only between turns: at the start of this seat's turn, before a roll (DS4). What's saved is
+// the match so far: commitments, the last links revealed, the turns; no winner yet and no secret seed, so nobody can
+// read a coming roll out of it. Picking it up, each house replays it for itself (every die against the commitments,
+// every score from the start), then both commit to fresh chains, so the dice from there are new to everyone.
+export const SAVE_VERSION = 1;
+export const canSaveMatch = (state) => {
+  const sh = state.shared;
+  return sh.phase === 'playing' && !sh.pending && sh.play.turn === state.me && sh.play.turnRolls.length === 0
+    && !!sh.seats[otherSeat(state.me) - 1].bot && !sh.seats[state.me - 1].bot;
+};
+export function savedMatch(state) {
+  if (!canSaveMatch(state)) return null;
+  return { game: GAME, v: SAVE_VERSION, seat: state.me, match: soFar(state.shared) };
+}
+
+const isObject = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+// Checks a saved match (a file can be edited by anyone). → { ok: true, seat, match, game, reveals } or { ok: false, problem }
+export function checkSaved(data) {
+  const no = (problem) => ({ ok: false, problem });
+  if (!isObject(data) || data.game !== GAME || !isObject(data.match)) return no('not a Daisy match');
+  if (data.v !== SAVE_VERSION) return no('another version');
+  const { seat, match: m } = data;
+  if (seat !== 1 && seat !== 2) return no('seat');
+  if (!TARGETS.includes(m.target)) return no('target');
+  if (!Array.isArray(m.players) || m.players.length !== 2) return no('players');
+  for (const p of m.players) {
+    if (!isObject(p) || !isText(p.did, 2048) || !isText(p.handle, 253) || !GLAZE_IDS.includes(p.glaze)) return no('player');
+  }
+  if (m.players[0].glaze === m.players[1].glaze || m.players[0].did === m.players[1].did) return no('players');
+  if (m.players[seat - 1].bot || m.players[otherSeat(seat) - 1].bot !== true) return no('not a match against the bot');
+  if (m.resumed !== undefined && !(Number.isInteger(m.resumed) && m.resumed >= 1 && m.resumed < 10000)) return no('resumed');
+  if (m.rechains !== undefined && !(Array.isArray(m.rechains) && m.rechains.length < 100)) return no('rechains');
+  if (!Array.isArray(m.turns) || m.turns.length > 10000) return no('turns');
+  let c;
+  try { c = verifyUnfinished(m); } catch { return no('unreadable'); }
+  if (!c.ok) return no(c.problem);
+  if (c.game.turn !== seat) return no('it isn\'t the saver\'s turn');
+  return { ok: true, seat, match: m, game: c.game, reveals: c.reveals };
+}
+
+// This house's table for a saved match, ready for fresh dice: a chain with no commitments yet from the next roll on.
+// → { state } or { problem }
+export function resumeSaved(data, { me, timerSet = 'bot', chainLength = CHAIN_LENGTH }) {
+  const c = checkSaved(data);
+  if (!c.ok) return { problem: c.problem };
+  const m = c.match;
+  const s = createTable({ me, target: m.target, chainLength, timerSet });
+  const sh = s.shared;
+  sh.phase = 'playing';
+  sh.matchId = m.matchId; sh.target = m.target; sh.timerSet = timerSet;
+  sh.seats = m.players.map((p) => ({ did: p.did, handle: p.handle, ...(p.bot === true ? { bot: true } : {}) }));
+  sh.glazes = m.players.map((p) => p.glaze);
+  sh.coin = { reveals: [c.reveals[0][0], c.reveals[1][0]], first: m.firstPlayer, seed: null };
+  let n = 0;
+  for (const t of m.turns) {
+    for (const value of t.rolls) { n += 1; sh.history.push({ type: 'roll', seat: t.player, n, value, reveals: [c.reveals[0][n], c.reveals[1][n]] }); }
+    if (t.end === 'bank') sh.history.push({ type: 'bank', seat: t.player });
+  }
+  sh.play = c.game;
+  sh.chains = [{ fromRoll: 0, commitments: m.commitments }, ...(m.rechains || [])].map((x) => ({ fromRoll: x.fromRoll, commitments: [...x.commitments] }));
+  sh.chains.push({ fromRoll: n + 1, commitments: [null, null] });
+  sh.resumed = (m.resumed || 0) + 1;
+  s.local.coinAt = 0;                            // the coin was tossed long ago: the player tiles show only the keepsake
+  s.local.oldChains = sh.chains.length - 1;      // their seeds are gone for good: nothing more is revealed from them
+  return { state: s };
 }
 
 // What this seat's player tile shows.
@@ -552,6 +634,7 @@ export function checkSnapshot(st) {
   if (!Array.isArray(sh.chains) || !Array.isArray(L.seeds) || !Array.isArray(L.sent) || !Array.isArray(sh.history)) return 'lists';
   for (const [e, c] of sh.chains.entries()) {
     const mine = c && c.commitments && c.commitments[st.me - 1];
+    if (e < (Number.isInteger(L.oldChains) ? L.oldChains : 0)) continue;   // a match picked up from a file: its old chains are closed
     if (mine && (!isLink(L.seeds[e]) || commitmentOf(L.seeds[e], sh.chainLength) !== mine)) return 'a seed doesn\'t match its commitment';
   }
   if (!TIMER_SETS[L.timerSet]) return 'timers';

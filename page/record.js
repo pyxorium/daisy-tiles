@@ -27,6 +27,7 @@ export function recordFor(result, seat, house, createdAt = new Date().toISOStrin
     createdAt,
   };
   if (result.rechains) record.rechains = result.rechains.map((c) => ({ fromRoll: c.fromRoll, commitments: [...c.commitments], lastReveals: [...c.lastReveals] }));
+  if (result.resumed) record.resumed = result.resumed;       // picked up from a saved file, this many times (DS6)
   if (result.ending === 'forfeit') record.forfeitReason = result.forfeitReason;
   if (house && typeof house.uri === 'string' && house.uri.startsWith('at://') && typeof house.cid === 'string') {
     record.house = { uri: house.uri, cid: house.cid };
@@ -58,6 +59,7 @@ export function checkRecord(r) {
   if (!pair(r.commitments)) return 'commitments';
   if (!pair(r.lastReveals)) return 'lastReveals';
   if ('rechains' in r && !(Array.isArray(r.rechains) && r.rechains.length <= 100 && r.rechains.every((c) => c && int(c.fromRoll, 1, 1e9) && pair(c.commitments) && pair(c.lastReveals)))) return 'rechains';
+  if ('resumed' in r && !(int(r.resumed, 1, 10000) && Array.isArray(r.players) && r.players.some((p) => p.bot))) return 'resumed';
   if (!Array.isArray(r.turns) || r.turns.length > 10000) return 'turns';
   for (const t of r.turns) {
     if (!t || !int(t.player, 1, 2) || !Array.isArray(t.rolls) || t.rolls.length > 10000 || !t.rolls.every((v) => int(v, 1, 6))) return 'turn';

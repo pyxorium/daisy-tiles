@@ -4,6 +4,7 @@
 //   node scripts/publish.mjs              publish whatever isn't published yet
 //   node scripts/publish.mjs --dry-run    show what would be published; ask nothing, write nothing
 //   node scripts/publish.mjs --again      publish the tiles again, as new records (new addresses)
+//   node scripts/publish.mjs --house      publish only the house again, as a new record (the player tile stays)
 //
 // It shows what will be published, asks for the account's app password (hidden as you type) and once
 // more before writing. Tiles are always created as new records (never overwriting); each lexicon is put
@@ -20,6 +21,7 @@ import { publishTile, publishLexicon } from './lib/tile-record.js';
 export const ACCOUNT = 'did:plc:6vxjigxrqizmbo56gojxico3';     // thunderbird.cafe
 export const LEXICON_IDS = [
   'cafe.thunderbird.daisy.match',
+  'cafe.thunderbird.daisy.checkpoint',    // a saved, unfinished match against the bot (Dec 2026)
   'cafe.thunderbird.daisy.lounge',
   'cafe.thunderbird.daisy.authPlay',      // permission set: sitting and saving (step 6)
   'cafe.thunderbird.daisy.authLounge',    // permission set: the lounge (step 6)
@@ -56,7 +58,7 @@ export async function tileToPublish(id) {
   return { id, name: t.name, description: t.description, sizing: t.sizing, generator: GENERATOR, csp: cspOf(page), files };
 }
 
-export async function runPublish({ fetchImpl = fetch, ask, askHidden, log = console.log, dryRun = false, again = false,
+export async function runPublish({ fetchImpl = fetch, ask, askHidden, log = console.log, dryRun = false, again = false, house = false,
   readPublished = () => (existsSync(PUBLISHED_FILE) ? JSON.parse(readFileSync(PUBLISHED_FILE, 'utf8')) : {}),
   writePublished = (o) => writeFileSync(PUBLISHED_FILE, JSON.stringify(o, null, 2) + '\n'),
   lexicon = null, lexicons = lexicon ? [lexicon] : readLexicons(), now = () => new Date().toISOString() }) {
@@ -69,7 +71,7 @@ export async function runPublish({ fetchImpl = fetch, ask, askHidden, log = cons
 
   const published = readPublished() || {};
   const todo = [];
-  for (const id of ['house', 'player']) if (again || !published[id]) todo.push(await tileToPublish(id));
+  for (const id of ['house', 'player']) if (again || (house && id === 'house') || !published[id]) todo.push(await tileToPublish(id));
   const had = publishedLexicons(published);
   const lexiconsDue = lexicons.filter((l) => !had[l.id] || had[l.id].text !== JSON.stringify(l));
   const lexiconDue = lexiconsDue.length > 0;
@@ -117,6 +119,8 @@ export async function runPublish({ fetchImpl = fetch, ask, askHidden, log = cons
   for (const t of todo) {
     log(`\nPublishing "${t.name}"…`);
     const r = await publishTile({ xrpc, fetchBlob, did: ACCOUNT, tile: t, now, log });
+    // The one before stays published (saved matches name it, and saves made with it still open): kept in the list.
+    if (published[t.id]) out.earlier = [...(out.earlier || []), { tile: t.id, ...published[t.id] }];
     out[t.id] = { uri: r.uri, cid: r.cid, manifestCid: r.manifestCid, publishedAt: r.record.createdAt };
     writePublished(out);                                 // kept after each tile, in case a later step fails
     log(`  done: ${r.uri}`);
@@ -150,7 +154,7 @@ function makeAsk() {
 if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()) {
   const args = process.argv.slice(2);
   const io = makeAsk();
-  runPublish({ ask: io.ask, askHidden: io.askHidden, dryRun: args.includes('--dry-run'), again: args.includes('--again') })
+  runPublish({ ask: io.ask, askHidden: io.askHidden, dryRun: args.includes('--dry-run'), again: args.includes('--again'), house: args.includes('--house') })
     .catch((err) => { console.error(`\n${err.message}`); process.exitCode = 1; })
     .finally(() => io.close());
 }
