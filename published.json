@@ -53,5 +53,12 @@
       "manifestCid": "bafyreiaea2y4lvz3uipnpeejytm4izsfcdve2a4lk77h363qu7i46r2nwa",
       "publishedAt": "2026-10-21T17:22:20.026Z"
     }
-  ]
+  ],
+  "define": {
+    "uri": "at://did:plc:6vxjigxrqizmbo56gojxico3/games.atmosphere.define/daisy",
+    "cid": "bafyreictzbamkfnbqhu5nix6ahaplf4zaz6vt3zlvav7bkahizfeppacii",
+    "cover": "bafkreiadsxjl3g5ty4ncue2cpbnvsdkghkxzwc6gwfsfd2kr3rnaanjala",
+    "icon": "bafkreianljoabiraf625jxjoc5egv2i23mcskv3bwffmgox3tybowqubey",
+    "publishedAt": "2026-12-23T15:53:27.580Z"
+  }
 }
